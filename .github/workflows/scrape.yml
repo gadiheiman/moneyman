@@ -17,7 +17,7 @@ on:
         required: false
         default: "moneyman:*"
   schedule:
-    # In Israel: [12:05, 00:05] or [13:05, 01:05] on DST
+    # In Israel: [12:05, 00:05] or [13:05, 01:05] on DST (schedule re-armed 2026-11-20)
     - cron: "5 10,22 * * *"
 env:
   REGISTRY: ghcr.io
