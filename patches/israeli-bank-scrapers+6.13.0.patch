@@ -1,4 +1,83 @@
+diff --git a/node_modules/israeli-bank-scrapers/lib/scrapers/leumi/leumi.js b/node_modules/israeli-bank-scrapers/lib/scrapers/leumi/leumi.js
+index 0754286..830825e 100644
+--- a/node_modules/israeli-bank-scrapers/lib/scrapers/leumi/leumi.js
++++ b/node_modules/israeli-bank-scrapers/lib/scrapers/leumi/leumi.js
+@@ -17,25 +17,23 @@ var _leumiForex = require("./leumi-forex");
+ function _interopRequireDefault(e) { return e && e.__esModule ? e : { default: e }; }
+ const debug = (0, _debug.getDebug)('leumi');
+ const BASE_URL = 'https://hb2.bankleumi.co.il';
+-const LOGIN_URL = 'https://www.leumi.co.il/he';
++const LOGIN_URL = `${BASE_URL}/authenticate/logon`;
+ const TRANSACTIONS_URL = `${BASE_URL}/eBanking/SO/SPA.aspx#/ts/BusinessAccountTrx?WidgetPar=1`;
+ const FILTERED_TRANSACTIONS_URL = `${BASE_URL}/ChannelWCF/Broker.svc/ProcessRequest?moduleName=UC_SO_27_GetBusinessAccountTrx`;
+ const SAVINGS_URL = `${BASE_URL}/uiapiproxy/v1/digital-retails/mobile/accounts/1/Deposits?operationList=true`;
+ const DATE_FORMAT = 'DD.MM.YY';
+ const ACCOUNT_BLOCKED_MSG = 'המנוי חסום';
+-const INVALID_PASSWORD_MSG = 'אחד או יותר מפרטי ההזדהות שמסרת שגויים. ניתן לנסות שוב';
++const INVALID_PASSWORD_MSG = 'אחד או יותר מפרטי ההזדהות';
+ const CHANGE_PASSWORD_MODAL_SELECTOR = 'form input[name="newPwd"]';
+ function getPossibleLoginResults() {
+   const urls = {
+-    [_baseScraperWithBrowser.LoginResults.Success]: [/ebanking\/SO\/SPA.aspx/i],
++    [_baseScraperWithBrowser.LoginResults.Success]: [/ebanking\/SO\/SPA.aspx/i, /digitalfront/i],
+     [_baseScraperWithBrowser.LoginResults.InvalidPassword]: [async options => {
+       if (!options || !options.page) {
+         throw new Error('missing page options argument');
+       }
+-      const errorMessage = await (0, _elementsInteractions.pageEvalAll)(options.page, 'svg#Capa_1', '', element => {
+-        return element[0]?.parentElement?.children[1]?.innerText;
+-      });
+-      return errorMessage?.startsWith(INVALID_PASSWORD_MSG);
++      const bodyText = await options.page.evaluate(() => document.body?.innerText ?? '');
++      return bodyText.includes(INVALID_PASSWORD_MSG);
+     }],
+     [_baseScraperWithBrowser.LoginResults.AccountBlocked]: [
+     // NOTICE - might not be relevant starting the Leumi re-design during 2022 Sep
+@@ -181,6 +179,11 @@ async function fetchTransactions(page, startDate, options) {
+ 
+   // DEVELOPER NOTICE the account number received from the server is being altered at
+   // runtime for some accounts after 1-2 seconds so we need to hang the process for a short while.
++  try {
++    await (0, _elementsInteractions.waitUntilElementFound)(page, 'app-masked-number-combo span.display-number-li', false, 30000);
++  } catch {
++    debug('account number selector was not rendered within 30 seconds');
++  }
+   await hangProcess(4000);
+   const accountsIds = await page.evaluate(() => Array.from(document.querySelectorAll('app-masked-number-combo span.display-number-li'), e => e.textContent));
+ 
+@@ -215,7 +218,7 @@ async function fetchSavingsAccounts(page, regularAccounts) {
+ }
+ async function navigateToLogin(page) {
+   debug('navigating directly to login page');
+-  await page.goto('https://hb2.bankleumi.co.il/authenticate/logon');
++  await page.goto(LOGIN_URL);
+   debug('waiting for page to be loaded (networkidle2)');
+   await (0, _navigation.waitForNavigation)(page, {
+     waitUntil: 'networkidle2'
+@@ -224,7 +227,20 @@ async function navigateToLogin(page) {
+   await Promise.all([(0, _elementsInteractions.waitUntilElementFound)(page, 'input[placeholder="שם משתמש"]', true), (0, _elementsInteractions.waitUntilElementFound)(page, 'input[placeholder="סיסמה"]', true), (0, _elementsInteractions.waitUntilElementFound)(page, 'button[type="submit"]', true)]);
+ }
+ async function waitForPostLogin(page) {
+-  await Promise.race([(0, _elementsInteractions.waitUntilElementFound)(page, 'a[title="דלג לחשבון"]', true, 60000), (0, _elementsInteractions.waitUntilElementFound)(page, 'div.main-content', false, 60000), page.waitForSelector(`xpath//div[contains(string(),"${INVALID_PASSWORD_MSG}")]`), (0, _elementsInteractions.waitUntilElementFound)(page, CHANGE_PASSWORD_MODAL_SELECTOR, true, 60000)]);
++  const timeout = 60000;
++  const markers = [(0, _elementsInteractions.waitUntilElementFound)(page, 'a[title="דלג לחשבון"]', true, timeout), (0, _elementsInteractions.waitUntilElementFound)(page, 'div.main-content', false, timeout), page.waitForSelector(`xpath///div[contains(string(),"${INVALID_PASSWORD_MSG}")]`, {
++    timeout
++  }), (0, _elementsInteractions.waitUntilElementFound)(page, CHANGE_PASSWORD_MODAL_SELECTOR, true, timeout), page.waitForFunction(() => /digitalfront|ebanking\/SO\/SPA\.aspx/i.test(location.href), {
++    timeout
++  })];
++  // Promise.any: הראשון שמצליח מנצח. רק אם כולם נכשלו, נכשלים עם הסבר על מצב הדף
++  try {
++    await Promise.any(markers);
++  } catch (e) {
++    const url = await page.url();
++    const title = await page.title().catch(() => '');
++    throw new Error(`Leumi post-login page not recognized after ${timeout / 1000}s (url: ${url}, title: ${title})`);
++  }
+ }
+ class LeumiScraper extends _baseScraperWithBrowser.BaseScraperWithBrowser {
+   getLoginOptions(credentials) {
 diff --git a/node_modules/israeli-bank-scrapers/lib/transactions.d.ts b/node_modules/israeli-bank-scrapers/lib/transactions.d.ts
+index 26409c5..01a640d 100644
 --- a/node_modules/israeli-bank-scrapers/lib/transactions.d.ts
 +++ b/node_modules/israeli-bank-scrapers/lib/transactions.d.ts
 @@ -44,9 +44,9 @@ export interface Transaction {
