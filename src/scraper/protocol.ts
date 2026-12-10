@@ -1,4 +1,5 @@
 import z from "zod/v4";
+import { ScraperConcurrencySchema } from "../config.schema.js";
 import type { ProxyMarked, Remote } from "comlink";
 import type {
   AccountConfig,
@@ -13,15 +14,17 @@ export const WorkerConfigSchema = z.strictObject({
       .looseObject({
         companyId: z.string().min(1),
         password: z.string().min(1),
+        scrapeId: z.string().min(1).optional(),
       })
       .catchall(z.json()) as unknown as z.ZodType<AccountConfig>,
   ),
   startDate: z.date(),
   futureMonthsToScrape: z.number(),
-  parallelScrapers: z.number().int().min(1),
+  parallelScrapers: ScraperConcurrencySchema,
   additionalTransactionInformation: z.boolean(),
   includeRawTransaction: z.boolean(),
   executablePath: z.string().optional(),
+  headless: z.boolean().optional(),
   domainTracking: z.boolean(),
   firewallSettings: z.array(z.string()),
   blockByDefault: z.boolean(),
