@@ -117,6 +117,10 @@ describe("runWithStorage report logs", () => {
       {
         caption: "Failure",
         dataUrl: expect.stringMatching(/^data:image\/webp;base64,/),
+        sizeBytes: Buffer.from(
+          report.screenshots[0].dataUrl.split(",")[1],
+          "base64",
+        ).length,
       },
     ]);
     expect(
@@ -166,6 +170,7 @@ describe("runWithStorage report logs", () => {
         id: "account-1",
         kind: "scraper",
         name: "same-bank",
+        scrapeId: "home",
         startedAt,
       });
       await onTiming?.({
@@ -178,6 +183,7 @@ describe("runWithStorage report logs", () => {
         id: "account-1",
         kind: "scraper",
         name: "same-bank",
+        scrapeId: "home",
         startedAt,
         endedAt: 1_100,
         failed: true,
@@ -197,6 +203,7 @@ describe("runWithStorage report logs", () => {
         id: "account-1",
         kind: "scraper",
         name: "same-bank",
+        scrapeId: "home",
         startedAt,
         endedAt: 1_100,
         failed: true,

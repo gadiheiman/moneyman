@@ -13,6 +13,7 @@ import type { DomainTracker } from "../security/domains.js";
 import { aborted } from "node:util";
 import { randomUUID } from "node:crypto";
 import type { RunTiming, RunnerHooks } from "../types.js";
+import { scrapeLabel } from "../utils/scrapeLabel.js";
 
 const logger = createLogger("scraper");
 
@@ -44,11 +45,13 @@ export async function scrapeAccounts(
   onError?: (e: unknown, caller: string) => void | Promise<void>,
   runtime: {
     executablePath?: string;
+    headless?: boolean;
     requestOtpCode?: OtpRequest;
     signal?: AbortSignal;
     onTiming?: RunnerHooks["onTiming"];
   } = {},
 ) {
+  const scrapedAt = new Date().toISOString();
   const start = performance.now();
 
   logger(`scraping %d accounts`, accounts.length);
@@ -64,7 +67,11 @@ export async function scrapeAccounts(
 
   logger("Creating a browser");
   runtime.signal?.throwIfAborted();
-  const browser = await createBrowser(runtime.executablePath, runtime.signal);
+  const browser = await createBrowser(
+    runtime.executablePath,
+    runtime.signal,
+    runtime.headless,
+  );
   try {
     runtime.signal?.throwIfAborted();
     logger(`Browser created, starting to scrape ${accounts.length} accounts`);
@@ -75,7 +82,9 @@ export async function scrapeAccounts(
         const timing: RunTiming = {
           id: `scraper-${randomUUID()}`,
           kind: "scraper",
-          name: companyId,
+          name: scrapeLabel(account),
+          companyId,
+          scrapeId: account.scrapeId,
           startedAt: Date.now(),
         };
         try {
@@ -95,12 +104,14 @@ export async function scrapeAccounts(
                   startDate,
                   companyId,
                   futureMonthsToScrape: futureMonths,
-                  storeFailureScreenShotPath:
-                    getFailureScreenShotPath(companyId),
+                  storeFailureScreenShotPath: getFailureScreenShotPath(
+                    timing.name,
+                  ),
                   additionalTransactionInformation,
                   includeRawTransaction,
                   ...scraperOptions,
                 },
+                scrapedAt,
                 async (message, append = false) => {
                   status[i] = append ? `${status[i]} ${message}` : message;
                   return scrapeStatusChanged?.(status);
@@ -176,6 +187,7 @@ function getStats(results: Array<AccountScrapeResult>) {
 async function scrapeAccount(
   account: AccountConfig,
   scraperOptions: ScraperOptions,
+  scrapedAt: string,
   setStatusMessage: (message: string, append?: boolean) => Promise<void>,
   requestOtpCode?: OtpRequest,
 ) {
@@ -194,7 +206,9 @@ async function scrapeAccount(
   await setStatusMessage(`, took ${duration.toFixed(1)}s`, true);
 
   return {
+    scrapedAt,
     companyId: account.companyId,
+    scrapeId: account.scrapeId,
     result,
   };
 }

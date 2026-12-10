@@ -11,7 +11,9 @@ describe("scraper boundary validation", () => {
 
   it("keeps Dates cloneable and rejects credential functions instead of proxying them", () => {
     const settings = {
-      accounts: [{ companyId: "oneZero", password: "fixture" }],
+      accounts: [
+        { companyId: "oneZero", password: "fixture", scrapeId: "home" },
+      ],
       startDate: new Date("2026-01-01T00:00:00Z"),
       futureMonthsToScrape: 1,
       parallelScrapers: 1,
@@ -27,6 +29,25 @@ describe("scraper boundary validation", () => {
       settings.startDate,
     );
     expect(
+      structuredClone(WorkerConfigSchema.parse(settings)).accounts[0].scrapeId,
+    ).toBe("home");
+    for (const scrapeId of ["שם פרטי : /", "a".repeat(1000)]) {
+      expect(
+        structuredClone(
+          WorkerConfigSchema.parse({
+            ...settings,
+            accounts: [{ ...settings.accounts[0], scrapeId }],
+          }),
+        ).accounts[0].scrapeId,
+      ).toBe(scrapeId);
+    }
+    expect(
+      WorkerConfigSchema.safeParse({
+        ...settings,
+        accounts: [{ ...settings.accounts[0], scrapeId: "" }],
+      }).success,
+    ).toBe(false);
+    expect(
       WorkerConfigSchema.safeParse({
         ...settings,
         accounts: [
@@ -38,11 +59,12 @@ describe("scraper boundary validation", () => {
       }).success,
     ).toBe(false);
   });
-  it("allows Windows runtime paths case-insensitively without unrelated settings", () => {
+  it("preserves runtime paths and X11 authentication without unrelated settings", () => {
     expect(
       workerEnvironment({
         Path: "runtime-path",
         SystemRoot: "windows-path",
+        XAUTHORITY: "/run/user/1000/xauthority",
         PUPPETEER_EXECUTABLE_PATH: "browser-path",
         moneyMan_CONFIG: "private",
         Node_Options: "private",
@@ -51,6 +73,7 @@ describe("scraper boundary validation", () => {
     ).toEqual({
       Path: "runtime-path",
       SystemRoot: "windows-path",
+      XAUTHORITY: "/run/user/1000/xauthority",
       PUPPETEER_EXECUTABLE_PATH: "browser-path",
     });
   });

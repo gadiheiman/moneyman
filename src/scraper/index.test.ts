@@ -4,6 +4,7 @@ import { CompanyTypes } from "israeli-bank-scrapers";
 import { scrapeAccounts } from "./index.js";
 import { createBrowser, createSecureBrowserContext } from "./browser.js";
 import { getAccountTransactions } from "./scrape.js";
+import { getFailureScreenShotPath } from "../utils/failureScreenshot.js";
 import type { RunTiming, ScraperConfig } from "../types.js";
 
 jest.mock("./browser.js", () => ({
@@ -45,6 +46,106 @@ describe("scraper runtime browser lifecycle", () => {
   });
   afterEach(() => {
     jest.restoreAllMocks();
+  });
+
+  it("captures one timestamp at scrape start, even when accounts finish after midnight", async () => {
+    jest.useFakeTimers();
+    try {
+      const startedAt = new Date(2026, 0, 30, 23, 59);
+      jest.setSystemTime(startedAt);
+      jest.mocked(getAccountTransactions).mockImplementation(async () => {
+        jest.setSystemTime(new Date(2026, 0, 31, 0, 1));
+        return { success: true, accounts: [] };
+      });
+      const results = await scrapeAccounts(
+        { ...config, accounts: [config.accounts[0], config.accounts[0]] },
+        initDomainTracking,
+      );
+      expect(results.map(({ scrapedAt }) => scrapedAt)).toEqual([
+        startedAt.toISOString(),
+        startedAt.toISOString(),
+      ]);
+
+      const nextResults = await scrapeAccounts(config, initDomainTracking);
+      expect(nextResults[0].scrapedAt).toBe(
+        new Date(2026, 0, 31, 0, 1).toISOString(),
+      );
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it("requests screenshot paths using each login timing name", async () => {
+    await scrapeAccounts(
+      {
+        ...config,
+        accounts: [
+          { ...config.accounts[0], scrapeId: "home" },
+          { ...config.accounts[0], scrapeId: "cards" },
+          config.accounts[0],
+        ],
+      },
+      initDomainTracking,
+    );
+    expect(jest.mocked(getFailureScreenShotPath).mock.calls).toEqual([
+      ["hapoalim · home"],
+      ["hapoalim · cards"],
+      ["hapoalim"],
+    ]);
+  });
+
+  it("returns stable nonsecret login IDs with both successful and failed results", async () => {
+    jest
+      .mocked(getAccountTransactions)
+      .mockResolvedValueOnce({ success: false })
+      .mockResolvedValueOnce({ success: true, accounts: [] });
+    const timings: RunTiming[] = [];
+    const results = await scrapeAccounts(
+      {
+        ...config,
+        accounts: [
+          { ...config.accounts[0], scrapeId: "shared" },
+          { ...config.accounts[0], scrapeId: "shared" },
+        ],
+      },
+      initDomainTracking,
+      undefined,
+      undefined,
+      {
+        onTiming: (timing) => {
+          timings.push(timing);
+        },
+      },
+    );
+    expect(
+      results.map(({ scrapeId, result }) => ({
+        scrapeId,
+        success: result.success,
+      })),
+    ).toEqual([
+      { scrapeId: "shared", success: false },
+      { scrapeId: "shared", success: true },
+    ]);
+    expect(
+      timings
+        .filter(({ endedAt }) => endedAt !== undefined)
+        .map(({ companyId, scrapeId, name }) => ({
+          companyId,
+          scrapeId,
+          name,
+        })),
+    ).toEqual([
+      {
+        companyId: CompanyTypes.hapoalim,
+        scrapeId: "shared",
+        name: "hapoalim · shared",
+      },
+      {
+        companyId: CompanyTypes.hapoalim,
+        scrapeId: "shared",
+        name: "hapoalim · shared",
+      },
+    ]);
   });
 
   it("records overlapping duplicate-company accounts only when a parallel slot starts", async () => {
@@ -155,13 +256,18 @@ describe("scraper runtime browser lifecycle", () => {
       undefined,
       {
         executablePath: "browser",
+        headless: false,
         requestOtpCode,
       },
     );
     expect(results).toEqual([
-      { companyId: "hapoalim", result: { success: true, accounts: [] } },
+      {
+        companyId: "hapoalim",
+        scrapedAt: expect.any(String),
+        result: { success: true, accounts: [] },
+      },
     ]);
-    expect(createBrowser).toHaveBeenCalledWith("browser", undefined);
+    expect(createBrowser).toHaveBeenCalledWith("browser", undefined, false);
     expect(getAccountTransactions).toHaveBeenCalledWith(
       config.accounts[0],
       expect.objectContaining({
@@ -226,7 +332,11 @@ describe("scraper runtime browser lifecycle", () => {
         signal: abort.signal,
       }),
     ).rejects.toThrow("worker cancelled");
-    expect(createBrowser).toHaveBeenCalledWith(undefined, abort.signal);
+    expect(createBrowser).toHaveBeenCalledWith(
+      undefined,
+      abort.signal,
+      undefined,
+    );
     expect(browser[Symbol.asyncDispose]).toHaveBeenCalledTimes(1);
   });
 
